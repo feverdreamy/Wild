@@ -123,7 +123,7 @@ plain to see on all of them is said. That works only if the shoot in the head fe
 the stem below, whose own network goes on meanwhile. Its leaves come out as `make()` would make them, its spikes have as many flowers as they will get. Where there is nothing to see on four mistakes, four more are tried. Only
 then the change stays a small one, and nothing is said. Whoever gives a tip something new to feel, or lets something new act on a leaf, has to tell the head too.
 
-**A long life** (`stage/plant.js`). A plant that is looked after is a thousand days old in about a year, so old age is normal and has to be the finest age. It lives by letting go:
+**A long life** (`stage/plant.js`). At the quickest pace a plant is a thousand days old within a month, so old age is normal and has to be the finest age. It lives by letting go:
 
 - *Shares* (`thin`). Leaves and flowers each have their part of what may live. Room is made before there is none: leaves hidden deep inside go first, no shoot is stripped bare, and the shoots become fewer
   rather than thinner. Shadows go with the leaf that cast them (`cast`, `lift`).

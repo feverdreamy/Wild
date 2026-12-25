@@ -64,7 +64,7 @@ function trayClick() { if (hidden) show(); else if (close && Date.now() - leftAt
 const MUSIC = [['Off', 0], ['A little', .5], ['Standard', 1], ['Strong', 1.75], ['Full bloom', 2.5]];
 const musicNow = () => settings.hear ? settings.reaction : 0;
 settings.reaction = MUSIC.slice(1).reduce((a, b) => Math.abs(b[1] - settings.reaction) < Math.abs(a[1] - settings.reaction) ? b : a)[1];      // always one of them
-settings.pace = 1;      // every plant grows at the same speed
+if (![0.5, 1, 3, 12].includes(settings.pace)) settings.pace = 1;
 function setMusic(v) { if (!MUSIC.some(m => m[1] === v)) return; settings.hear = v > 0; if (v) settings.reaction = v; saveSettings(); send('settings', settings); }
 
 function menu() {
@@ -79,6 +79,7 @@ function menu() {
     { label: 'Dancing to music', submenu: MUSIC.map(([l, v]) => ({ label: l, type: 'radio', checked: musicNow() === v, click: () => setMusic(v) })) },
     { label: 'Sounds', type: 'checkbox', checked: settings.sounds, click: i => set('sounds', i.checked) },
     { type: 'separator' },
+    pick(ONE ? 'How fast it grows' : 'How fast they grow', 'pace', [['Slowly', 0.5], ['Normally', 1], ['Quickly', 3], ['Very quickly', 12]]),
     pick('Plant size', 'size', [['Small', 0.7], ['Medium', 1], ['Large', 1.4], ['Very large', 1.9]]),
     { label: 'Keep in front of other windows', type: 'checkbox', checked: settings.front, click: i => { set('front', i.checked); if (i.checked) settle(); else { win.setAlwaysOnTop(false); anchor(); } } },
     { label: 'Screen', submenu: screen.getAllDisplays().map((d, i) => ({ label: `${i + 1}: ${d.size.width} x ${d.size.height}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}`, type: 'radio', checked: display().id === d.id, click: () => { settings.screenAt = placeOf(d); set('screenId', d.id); win.setBounds(area()); } })) },
