@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Questions and answers</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'">
+<style>
+:root{--ink:#f4f1ea;--soft:rgba(244,241,234,.72);--line:rgba(244,241,234,.14);--gold:#e6c98a;--serif:"Sitka Heading","Sitka Text",Constantia,Georgia,serif;--sans:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}html{background:#1a1d1c;color:var(--ink);font:15px/1.55 var(--sans);scrollbar-width:thin;scrollbar-color:rgba(244,241,234,.25) transparent}
+body{margin:0 auto;max-width:620px;padding:34px 34px 40px;user-select:none}
+header{display:flex;align-items:center;gap:18px;margin-bottom:24px}header img{width:72px;height:72px}h1{margin:0;font:italic 400 32px/1.2 var(--serif)}
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}
+summary{display:flex;justify-content:space-between;gap:16px;padding:14px 4px;cursor:pointer;list-style:none;font-size:16px;border-radius:6px}summary::after{content:"+";color:var(--gold);font-size:19px;line-height:1.2}details[open]>summary::after{content:"\2212"}
+summary:hover{color:#fff}summary:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+details p{margin:0 4px 12px;color:var(--soft);user-select:text}details p:last-child{margin-bottom:18px}
+footer{margin-top:28px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}footer p{margin:0;color:var(--soft);max-width:330px}
+a{color:#1b1e1d;background:var(--ink);text-decoration:none;padding:10px 18px;border-radius:9px;white-space:nowrap}a:hover{background:#fff}
+html:not(.one) .one,html.one .all,html:not(.code) .code{display:none}
+</style></head><body>
+<script>const Q = new URLSearchParams(location.search), CODE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(Q.get('code')) ? Q.get('code') : ''; document.documentElement.classList.toggle('one', Q.has('one')); document.documentElement.classList.toggle('code', !!CODE); addEventListener('DOMContentLoaded', () => { document.querySelector('footer a').href = CODE; });</script>
+<header><img src="icon.png" alt=""><h1>Questions and answers</h1></header>
+
+<details open><summary>How do I look after it?</summary>
+<p>Hold the mouse on a plant to water it. About six seconds fills a dry pot, and a full one lasts about four days.</p>
+<p>Drag the pot to move it. Double-click for a close look, where you can turn it, snip it, change its pot, take its picture and replay its whole life. Right-click for everything else.</p></details>
+
+<details><summary>Can it die?</summary>
+<p>No. A dry plant slows down and changes colour, and picks up again when it is watered. It keeps growing while your computer is off.</p></details>
+
+<details><summary>How do I hide it and get it back?</summary>
+<p>Click the small flower by the clock. Windows may have tucked it behind the little arrow there; drag it out to keep it in sight.</p>
+<p class="one">You can also right-click the plant and choose <i>Hide it</i>. Opening its shortcut brings it back.</p>
+<p>To have it there every day, right-click the flower and choose <i>Open when Windows starts</i>.</p></details>
+
+<details class="one"><summary>Does anyone else have my plant?</summary>
+<p>No. Its seed was drawn on your computer the first time you opened it, out of more than four billion. From there your watering, your light, the season and the music you play shape how it grows, so even the same seed would turn out differently for somebody else.</p></details>
+
+<details class="one"><summary>Can I have more than one?</summary>
+<p>This one is meant to be the only one, to grow old with you. There is no better one to look for: it changes for as long as it lives, and becomes less like any other all the time. What you can change whenever you like is its pot. <span class="code">If you would like a whole garden, the full version of Wild is on the GitHub page below, free, and your plant can move there: in the settings choose <i>Open the plant folder</i>, and copy its file into the garden folder of the full version while that is closed.</span></p></details>
+
+<details class="all"><summary>Will two plants ever be the same?</summary>
+<p>No. Every seed is one of more than four billion, and each branch goes on changing by itself. Your care, the light, the season and the music you play shape them too, and each plant answers in its own way.</p></details>
+
+<details class="all"><summary>Why can't two plants have the same pot?</summary>
+<p>There is only one of each, so every plant keeps its own character. Most pots come in sets of three, if you like them to match. Two plants can always swap.</p></details>
+
+<details><summary>What does it do with my music?</summary>
+<p>It listens to the sound your computer is playing, never the microphone, and dances to it. No sound is kept, only how much bass and treble there was that day, because that shapes how a plant grows. How strongly is up to you: right-click a plant for <i>Dancing to music</i>, from <i>Off</i> to <i>Full bloom</i>. Quick flashes and fast movement come with <i>Strong</i> and <i>Full bloom</i>.</p></details>
+
+<details><summary>Does it go online?</summary>
+<p>Never. Everything happens on your computer, and nothing about you is sent anywhere. <span class="code">The button below opens in your own browser.</span></p></details>
+
+<details><summary>Is it heavy on my computer?</summary>
+<p>It rests whenever it is fully covered by other windows. If you notice it, choose a smaller plant size, or hide it while you play games.</p></details>
+
+<details><summary>Where is my plant kept?</summary>
+<p>In a small file on your computer. In the settings, <span class="one"><i>Open the plant folder</i></span><span class="all"><i>Open the garden folder</i></span> shows it. Copy that file and you have a safe copy. Installing a newer version keeps everything.</p></details>
+
+<footer class="code"><p>Wild is free and open. The code, the newest version and a place to report problems are on GitHub.</p><a target="_blank">Open GitHub</a></footer>
+</body></html>

@@ -1,0 +1,20 @@
+{
+  "name": "wild",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Potted plants that live on your desktop and evolve",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "setup": "node setup/make.mjs"
+  },
+  "devDependencies": {
+    "electron": "44.2.0"
+  },
+  "wild": {
+    "installed": true,
+    "code": "https://github.com/feverdreamy/Wild"
+  }
+}
