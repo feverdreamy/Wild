@@ -1,7 +1,9 @@
 // The garden: which pots exist, where they stand, what the hands are doing. Drawing is in stage/stage.js, growing in
 // stage/plant.js (in the background, see stage/grower.js), memory in life/garden.js.
 import { Stage } from './stage/stage.js';
+import { watchGraphics } from './stage/graphics.js';
 import { isDyed } from './stage/draw.js';
+import { paintRate } from './stage/power.js';
 import { newPot, live, grownTo, mist, event, revive, missed, asCutting, waken } from './life/garden.js';
 import { sky, place } from './life/sky.js';
 import { Ears } from './life/ears.js';
@@ -12,8 +14,10 @@ import { SHELF, potOf, keyOf, shelfPot } from './stage/potsets.js';
 const $ = s => document.querySelector(s), clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, ease = (dt, tau) => 1 - Math.exp(-dt / tau);
 const host = window.host, here = place();
 let open = false, closeReady;
-const canvas = $('#view'), stage = new Stage(canvas), ears = new Ears(), sounds = new Sounds();
+const canvas = $('#view'), graphics = watchGraphics(canvas, host, () => new Stage(canvas, host.onBattery ? 'low-power' : 'default'));
+const stage = graphics.stage, ears = new Ears(), sounds = new Sounds();
 const G = { pots: [], settings: { hear: true, sounds: true, size: 1, reaction: 1, pace: 1 }, awake: true, up: true, slept: false, away: 0 };
+const rate = paintRate(stage, host);
 const hand = { x: -1, y: -1, down: false, on: null, drag: null, tool: 'mist', carrying: null, last: 0, spray: false };
 let closer = null, closeness = 0, replay = null, busyUntil = 0; sounds.onplay = s => ears.notMe(s);
 
@@ -66,6 +70,42 @@ const saveAll = window.saveAll = () => Promise.all(G.pots.map(p => save(p, true)
 // what the hand did is saved within seconds; plain growing, which is worked out again from the time anyway, every five minutes
 setInterval(() => { for (const p of G.pots) if (p.dirty || (p.aged && performance.now() - p.savedAt > 300000)) save(p, true); }, 8000);
 addEventListener('pagehide', () => saveAll());
+
+// A damaged file, a cancelled picker or a failed save must leave the present garden alone.
+let transferring = false;
+async function transfer(copyId) {
+  if (transferring || filming) return;
+  transferring = true;
+  let changed = false;
+  try {
+    if (copyId) {
+      const pot = G.pots.find(q => q.p.id === copyId && !q.leaving);
+      if (!pot) return say('That plant is no longer here.');
+      const text = await host.keepPlant(pot.p);
+      if (text) say(text, 6500);
+      return;
+    }
+    const choice = await host.findPlant();
+    if (!choice) return;
+    if (choice.message) return say(choice.message, 8000);
+    const others = G.pots.filter(q => q.p.id !== choice.id);
+    // A pot exists only once on the shelf. Never silently change either plant's pot.
+    const key = keyOf(choice.pot);
+    const other = !G.one && key && others.find(q => keyOf(q.p.pot) === key);
+    if (other) {
+      await host.bringPlant(null);
+      return say((other.p.name || 'Another plant') + ' is using that pot. Give it a different pot first, then try again.', 11000);
+    }
+    if (G.pots.some(p => p.leaving) || !(await saveAll()).every(Boolean)) {
+      await host.bringPlant(null);
+      return say('Wild couldn’t save what’s here. Please try again in a moment.', 8000);
+    }
+    const crowded = !G.one && others.some(q => Math.abs(q.p.x - choice.x) < .085 && Math.abs(q.p.lift - choice.lift) < .1);
+    changed = await host.bringPlant(choice.id, crowded ? freeSpot() : null);
+    if (!changed) say('Wild couldn’t bring your plant here. Keep its copy and try again.', 9000);
+  } catch { say('Wild couldn’t finish that. Keep your copy and try again.', 8000); }
+  finally { transferring = changed; }
+}
 
 // ---------- layout ----------
 /** Paint at full speed for s seconds. */
@@ -205,7 +245,7 @@ const mine = () => { if (closer.own) { closer.own = false; closer.focus ??= clos
 function openClose(pot) {
   closer = { pot, yaw: 0, pitch: startPitch(pot), zoom: nearSeedling(pot), wantZoom: 1, own: true, x: innerWidth * 0.52, hold: null, focus: null, look: null, from: deskPose(pot) }; replay = null; host.closeLook(true); solid = false; tag(null); setTool('mist'); $('#close').hidden = false; $('#when').value = 1000; hush(); busy(4); refreshClose(); carry();
 }
-function leave() { if (!closer) return; if (closer.first) met(closer.pot); shelf(false); stopSpray(); replay = null; showCut(null); if (!$('#ask').hidden) $('#ask').dispatchEvent(new Event('cancel')); $('#close').hidden = true; hand.drag = null; const c = closer; closer = null; stage.leaving = c; host.closeLook(false); solid = false; G.leftAt = performance.now(); hush(); carry(); hover(hand.x, hand.y); busy(3); }
+function leave() { if (!closer) return; filming?.abort(); if (closer.first) met(closer.pot); shelf(false); stopSpray(); replay = null; showCut(null); if (!$('#ask').hidden) $('#ask').dispatchEvent(new Event('cancel')); $('#close').hidden = true; hand.drag = null; const c = closer; closer = null; stage.leaving = c; host.closeLook(false); solid = false; G.leftAt = performance.now(); hush(); carry(); hover(hand.x, hand.y); busy(3); }
 function setTool(t) { hand.tool = t; showCut(null); document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t)); }
 // ---------- the shelf of pots ----------
 const shown = { of: null, turn: 0, pics: new Map() };
@@ -250,7 +290,9 @@ const HELLO = [
 ];
 function hello(pot, step = 0) {
   if (!step) { openClose(pot); closer.first = true; closer.zoom = 0.88; closer.x = closeX(); $('#close').classList.add('first'); foretaste(pot); } else shelf(true);
-  const e = $('#hello'), [title, lines, go] = HELLO[step], [h, box, b] = e.children; e.hidden = false; e.classList.toggle('next', !!step); h.textContent = title; box.replaceChildren(...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; })); b.textContent = go; b.onclick = () => step ? leave() : hello(pot, 1); e.focus();
+  const e = $('#hello'), [title, lines, go] = HELLO[step], [h, box, b] = e.children; e.hidden = false; e.classList.toggle('next', !!step); h.textContent = title; box.replaceChildren(...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; })); b.textContent = go; b.onclick = () => step ? leave() : hello(pot, 1);
+  const already = $('#already'); already.hidden = !!step || !host.findPlant; already.onclick = () => transfer();
+  e.focus();
 }
 function met(pot) { $('#hello').hidden = true; $('#close').classList.remove('first'); pot.p.met = true; save(pot, true); setTimeout(() => say('Hold the mouse on it to water it. Double-click it to look closer, right-click it for everything else.', 20000), 900); }
 const ageOf = p => p.days < 1 ? 'Just planted' : `Day ${Math.floor(p.days)}`;      // its own days, which run quickly while it is young
@@ -272,7 +314,64 @@ $('#when').oninput = e => { unask(); closer.focus = closer.look = null; const v 
 const ease01 = v => v * v * (3 - 2 * v), unease = y => { let a = 0, b = 1; for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (ease01(m) < y) a = m; else b = m; } return a; };
 $('#play').onclick = () => { unask(); showCut(null); closer.focus = closer.look = null; replay = !replay ? { day: 0, t: 0, playing: true } : replay.playing ? { ...replay, playing: false } : { ...replay, t: unease(clamp(replay.day / Math.max(1e-6, closer.pot.p.days))), playing: true }; busy(30); refreshClose(); };
 $('#photo').onclick = async () => { let path = null; try { const f = await stage.photo(closer.pot.view, renderList()); path = f && await host.picture(closer.pot.p.name || 'Seedling', f); } catch (e) { console.error('picture: ' + e.message); } if (path) say('The picture is saved.', 9000, host.showPicture && ['Show it', () => host.showPicture(path)]); else say('The picture could not be saved.'); };
-addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#ask').hidden) $('#ask').dispatchEvent(new Event('cancel')); else if (hand.carrying) putDown(); else if (!$('#shelf').hidden && !closer?.first) shelf(false); else leave(); } const t = { 1: 'mist', 2: 'touch', 3: 'snip', 4: G.one ? null : 'pollen' }[e.key]; if (closer && t) setTool(t); });
+// Only the film sees the copy. Changing a pot or stepping through a replay
+// never changes the owner's history. An interrupted film never reaches disk.
+let filming = null;
+$('#film').onclick = async () => {
+  if (filming || transferring || !closer || closer.first) return;
+  const source = closer.pot, p = structuredClone(source.p);
+  const dialog = $('#printing'), status = $('#printing p'), bar = $('#printing progress'), stop = $('#printing button');
+  const preview = $('#printing canvas'), brush = preview.getContext('2d');
+  const control = filming = new AbortController(), { signal } = control;
+  let file, writer, saved = false, message = 'The film couldn’t be made. Your plant is safe.';
+  try {
+    stopSpray(); unask(); hush(); shelf(false);
+    brush.clearRect(0, 0, preview.width, preview.height);
+    brush.textAlign = 'center'; brush.fillStyle = '#f4f1ea';
+    brush.font = 'italic 38px Georgia,serif';
+    brush.fillText(p.name || 'Seedling', preview.width / 2, preview.height / 2 + 12, preview.width * .85);
+    bar.value = 0; stop.disabled = false; status.textContent = 'Getting ready…';
+    dialog.oncancel = e => { e.preventDefault(); if (!stop.disabled) control.abort(); };
+    stop.onclick = () => control.abort();
+    dialog.showModal();
+    const [{ filmWriter }, { paintLife }] = await Promise.all([import('./stage/mp4.js'), import('./stage/portrait.js')]);
+    signal.throwIfAborted();
+    writer = await filmWriter(1080, 1080, 30, {signal});
+    let count = 0;
+    await paintLife(p, {
+      signal,
+      async add(canvas) {
+        signal.throwIfAborted();
+        if (count % 4 === 0 || count === 359) brush.drawImage(canvas, 0, 0, preview.width, preview.height);
+        await writer.add(canvas); count++;
+      },
+      progress(value) {
+        const frame = Math.round(value * 360);
+        bar.value = frame;
+        status.textContent = 'Painting the film · ' + Math.floor(100 * value) + '%';
+      }
+    });
+    if (count !== 360) throw Error('Incomplete film');
+    status.textContent = 'Finishing the film…';
+    const bytes = await writer.finish();
+    signal.throwIfAborted();
+    stop.disabled = true;
+    message = 'The film couldn’t be saved. Check the space in your pictures folder.';
+    file = await host.film(p.name || 'Seedling', bytes);
+    saved = !!file;
+  } catch (e) {
+    if (e.name === 'NotSupportedError') message = 'This computer can’t make a film. You can still save a picture.';
+    else if (!signal.aborted) console.error('film: ' + e.message);
+  } finally {
+    writer?.close();
+    dialog.close(); filming = null; busy(1);
+    if (closer?.pot === source) {
+      if (saved) say('The film is saved.', 9000, host.showPicture && ['Show it', () => host.showPicture(file)]);
+      else if (!signal.aborted) say(message, 6500);
+    }
+  }
+};
+addEventListener('keydown', e => { if (filming) return; if (e.key === 'Escape') { if (!$('#ask').hidden) $('#ask').dispatchEvent(new Event('cancel')); else if (hand.carrying) putDown(); else if (!$('#shelf').hidden && !closer?.first) shelf(false); else leave(); } const t = { 1: 'mist', 2: 'touch', 3: 'snip', 4: G.one ? null : 'pollen' }[e.key]; if (closer && t) setTool(t); });
 
 /** A short line across the stem, where the scissors would close. */
 function showCut(h) {
@@ -352,11 +451,13 @@ function renderList() {
   });
 }
 function frame(now) {
+  if (graphics.paused) return;
   raf = 0; if (!G.awake) return;
   const active = now < busyUntil || hand.down || (closer ? closeness < 1 : closeness > 0) || replay?.playing, music = ears.presence > 0.05, wet = stage.air.n > 0 || now - (hand.wetAt ?? -1e9) < 40000;
-  const fps = active ? 120 : closer ? (G.away > 90 ? 10 : 60) : music || wet || stage.views.some(v => v.roam) ? 60 : G.away > 240 ? 4 : 12;      // what still swings after the music settles smoothly
-  if (fps > 30) raf = requestAnimationFrame(frame); else nap = setTimeout(() => { nap = 0; raf = requestAnimationFrame(frame); }, 1000 / fps - 3);      // really sleep between frames when nothing is going on
-  if (now < due - 1 && fps > 30) return; due = Math.max(now, due + 1000 / fps); if (due - now > 1000 / fps + 4) due = now + 1000 / fps;
+  const wanted = filming ? 4 : active ? 120 : closer ? (G.away > 90 ? 10 : 60) : music || wet || stage.views.some(v => v.roam) ? 60 : G.away > 240 ? 4 : 12;      // what still swings after the music settles smoothly
+  const fps = rate(now, wanted, closer || closeness);
+  if (fps >= 30) raf = requestAnimationFrame(frame); else nap = setTimeout(() => { nap = 0; raf = requestAnimationFrame(frame); }, 1000 / fps - 3);      // really sleep between frames when nothing is going on
+  if (now < due - 1 && fps >= 30) return; due = Math.max(now, due + 1000 / fps); if (due - now > 1000 / fps + 4) due = now + 1000 / fps;
   const dt = Math.min(0.1, (now - last) / 1000); last = now; frames++;
   ears.update(dt); if (hand.spray) { stage.spray(hand.x, hand.y, dt, closer ? [closer.pot.view] : G.pots.map(p => p.view)); pour(dt); if (sounds.on) ears.notMe(3); hand.wetAt = now; busy(1); }
   closeness = clamp(closeness + (closer ? dt / 0.75 : -dt / 0.55)); if (!closeness && stage.leaving) stage.leaving = null;
@@ -365,7 +466,9 @@ function frame(now) {
   if (replay?.playing && closer) { replay.t += dt / 26; const v = clamp(replay.t); replay.day = closer.pot.p.days * v * v * (3 - 2 * v); $('#when').value = Math.sqrt(replay.day / Math.max(1e-6, closer.pot.p.days)) * 1000; if (v >= 1) { replay = null; $('#when').value = 1000; } busy(2); refreshClose(); }
   if (now - lastLive > (G.pots.some(p => p.p.days < 8) ? 250 : 2000)) { lastLive = now; const heard = ears.takeHeard(); water(); ageAll(music ? heard : null); }
   const s = G.sky && now - G.skyAt < 20000 ? G.sky : (G.skyAt = now, G.sky = sky(new Date(), here));
-  const drops = stage.render({ dt, time: now / 1000, sky: s, ears, reaction: G.settings.hear ? G.settings.reaction : 0, list: renderList(), closeness });
+  let drops;
+  try { drops = stage.render({ dt, time: now / 1000, sky: s, ears, reaction: G.settings.hear ? G.settings.reaction : 0, list: renderList(), closeness }); }
+  catch (e) { return graphics.fail(e); }
   for (const d of drops || []) sounds.drop(d.size, d.pan);
   if (now - hand.at < 250 || hand.drag || hand.down || closer) tag(null); else tag(hand.on?.pot);
 }
@@ -378,11 +481,11 @@ addEventListener('resize', () => { stage.resize(); busy(1); });
 
 host.onAwake(v => { if (v && !G.up) G.slept = true; G.up = v; wake(); });
 host.onAway(s => { G.away = s; if (canHear()) ears.setAway(s); if (s > 30) sounds.rest(); });
-host.onCommand(c => { if (c === 'seed') { plantSeed(); if (closer) say('A new seed is planted on your desktop.'); } else if (c === 'leave') leave(); else if (c?.back) bringBack(c.back); });
+host.onCommand(c => { if (c === 'bring' || c?.copy) return transfer(c?.copy); if (c === 'seed') { plantSeed(); if (closer) say('A new seed is planted on your desktop.'); } else if (c === 'leave') leave(); else if (c?.back) bringBack(c.back); });
 host.onSettings(s => { if (open) ageAll(); G.settings = { ...G.settings, ...s }; sounds.on = G.settings.sounds; if (canHear()) ears.open(); else ears.close(); busy(2); });
 
 (async function begin() {
-  const slow = setTimeout(() => { host.ready(true); say(G.one ? 'Waking your plant up.' : 'Waking the garden up.', 1e6); }, 1800);
+  const slow = setTimeout(() => { if (graphics.paused) return; host.ready(true); say(G.one ? 'Waking your plant up.' : 'Waking the garden up.', 1e6); }, 1800);
   const got = await host.load(); G.one = !!got.one; $('[data-tool=pollen]').hidden = G.one; G.settings = { ...G.settings, ...got.settings }; G.music = got.music; sounds.on = G.settings.sounds; const broken = [], alive = [];
   // the last good copy of a file is used when the newer one can't be read; the time it was closed is lived before it is grown
   for (const { f, tries } of got.plants) try { const p = tries.map(revive).find(Boolean); if (!p) throw new Error('no plant in it'); const now = Date.now(); p.pace = G.settings.pace || 1; live(p, missed(p, now), now, null, here); alive.push([f, waken(p)]); } catch (e) { broken.push(f); console.error(f + ': ' + e.message); }
@@ -390,13 +493,14 @@ host.onSettings(s => { if (open) ageAll(); G.settings = { ...G.settings, ...s };
   const looks = await Promise.all(alive.map(([, p]) => stage.ask('look', { id: p.id, v: p.v, seed: p.seed, events: p.events, genome: p.genome }).catch(() => null)));
   alive.forEach(([f, p], i) => { try { const pot = addPot(p), look = looks[i]; if (look && look.day <= p.days) pot.view.take(look); } catch (e) { broken.push(f); console.error(f + ': ' + e.message); } });
   // what these plants are drawn with is prepared first; the rest follows when there is time
-  const kinds = new Set(G.pots.map(({ p }) => p.dyed)), warm = stage.warm(kinds.size === 1 && !kinds.has(undefined) ? kinds.has(true) : 'both').catch(e => console.error('warm: ' + e.message));
+  const kinds = new Set(G.pots.map(({ p }) => p.dyed)), warm = stage.warm(kinds.size === 1 && !kinds.has(undefined) ? kinds.has(true) : 'both').catch(graphics.fail);
   if (got.fresh) await (G.one ? onePlant() : firstGarden());
   await Promise.all(G.pots.map(p => p.view.built ? 0 : p.growing));
-  await warm; await openingNight(); clearTimeout(slow); hush(); stage.resize(); run(); host.ready();
+  await warm; if (graphics.paused) return; await openingNight(); clearTimeout(slow); if (graphics.paused) return; hush(); stage.resize(); run(); host.ready();
   await new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 700); });      // words find their place above the plants once these have been drawn
   if (broken.length) say(broken.length > 1 ? `${broken.length} plant files could not be read. They are still in the garden folder.` : `${G.one ? 'Your plant\'s file' : 'One plant file'} could not be read. It is still in the ${G.one ? 'plant' : 'garden'} folder.`, 15000);
   else if (!G.pots.length) say('The garden is empty. Right-click the flower by the clock to plant a seed or bring a plant back.', 15000);
+  else if (got.brought) say('Your plant is here.', 6500);
   else if (got.fresh && !G.one) say('Your garden is planted. Hold the mouse on a plant to water it, right-click it for more.', 25000);
   open = true; if (canHear()) ears.open(); fillPacket(); const first = G.one && G.pots.find(({ p }) => !p.met && p.days < 5); if (first) { await closeReady; if (!closer && G.pots.includes(first)) hello(first); }
 })().catch(e => { console.error(e.stack); say((G.one ? 'Your plant' : 'The garden') + ' could not open: ' + e.message); host.ready(); });

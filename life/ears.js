@@ -23,18 +23,20 @@ export class Ears extends AudioEngine {
   /** One start waits for the one before it, and lets go again if it was closed while Windows was still answering. */
   open() {
     this.on = true; if (!this.resting) return this.opening; this.resting = false;
+    return this._start();
+  }
+  _start() {
     return this.opening = (this.opening || Promise.resolve()).then(() => this.resting ? 0 : this.listen()).then(() => { if (this.resting) this.rest(); });
   }
   /** Let go of the sound device completely, so the PC can sleep. */
   rest() {
     this.resting = true; clearTimeout(this._timer); this.presence = 0; this.power = 0; this.still = 1; this.inbox.length = 0; this.heard.bass = this.heard.treble = this.heard.time = 0;
-    if (this.stream) { this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); this.stream = null; }
-    if (this.src) { try { this.src.disconnect(); } catch { } this.src = null; }
+    this._release();
     this.ctx?.suspend(); this._say('resting');
   }
   close() { this.on = false; if (!this.resting || this.stream) this.rest(); }
   /** Asks for the sound again. It waits in the same line as open(): a second call while Windows is still answering the first would leave two streams open. */
-  _again(ms) { clearTimeout(this._timer); if (!this.resting) this._timer = setTimeout(() => { this.opening = (this.opening || Promise.resolve()).then(() => this.resting ? 0 : this._go()).then(() => { if (this.resting) this.rest(); }, e => { this._say('no sound: ' + e.message); this._again(4000); }); }, ms); }
+  _again(ms) { clearTimeout(this._timer); if (!this.resting) this._timer = setTimeout(() => this._start(), ms); }
   /** The app is making a sound itself. The plants don't answer to that, unless music was playing already. */
   notMe(seconds) { if (this.own <= 0) this.before = this.presence > 0.3; this.own = Math.max(this.own, seconds); }
   setAway(seconds) {

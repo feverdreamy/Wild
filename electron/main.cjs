@@ -1,8 +1,10 @@
 // Wild, main process. One see-through window over the desktop, behind other windows, that lets clicks
 // through everywhere except on a plant. Plants are saved as small files in "My garden".
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell, session, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell, session, powerMonitor, dialog } = require('electron');
 const path = require('node:path'), fs = require('node:fs'), { execFile } = require('node:child_process');
 const { okId, readJson, writeSafe, jsonIn, readGarden, keepCopy, move, putAway } = require('./files.cjs');
+const copies = require('./copies.cjs');
+const { installPlant, recoverIntake } = require('./intake.cjs');
 const SRC = path.join(__dirname, '..');
 // Which Wild this is, from package.json: `one` has a single plant for life, `installed` keeps its plants in the user's own folder instead of beside the program.
 // `code` is the page where its source is, for the questions page; without it nothing there leads anywhere.
@@ -13,7 +15,6 @@ const GARDEN = path.join(ROOT, 'My garden');
 const DATA = path.join(ROOT, 'data'), RETIRED = path.join(GARDEN, 'retired'), PICTURES = installed ? path.join(app.getPath('pictures'), NAME) : path.join(ROOT, 'Pictures');
 for (const d of [GARDEN, DATA, RETIRED]) fs.mkdirSync(d, { recursive: true });
 app.setPath('userData', DATA);
-app.commandLine.appendSwitch('force_high_performance_gpu');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (process.argv.includes('--at-startup')) app.setLoginItemSettings({ openAtLogin: true });      // chosen in the setup
 if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) app.exit(0);      // the one that is open hears of it, see second-instance
@@ -22,11 +23,14 @@ const SETTINGS = path.join(DATA, 'settings.json');
 const settings = { front: false, hear: true, sounds: true, screenId: null, size: 1, reaction: 1, pace: 1, ...readJson(SETTINGS) };
 const saveSettings = () => { try { writeSafe(SETTINGS, JSON.stringify(settings, null, 1)); } catch (e) { console.error(e.message); } };
 
+let asleep = false, locked = false, graphicsPrompt = false, lastRestore = -Infinity;
+const onBattery = () => { try { return powerMonitor.isOnBatteryPower(); } catch { return false; } };
+const awake = () => !hidden && !locked && !asleep;
 let win, tray, close = false, ignoring = true, quitting = false, hidden = false, desktopHwnd = 0, shown = false, leftAt = 0;
 const send = (ch, v) => { if (win && !win.isDestroyed()) win.webContents.send(ch, v); };
 const placeOf = d => [d.bounds.x, d.bounds.y, d.size.width, d.size.height].join();
 // a screen can come back from sleep with another id, so its place is remembered too
-const display = () => { const all = screen.getAllDisplays(); return all.find(d => d.id === settings.screenId) || (settings.screenId && all.find(d => placeOf(d) === settings.screenAt)) || screen.getPrimaryDisplay(); };
+const display = () => { const all = screen.getAllDisplays(); return all.find(d => d.id === settings.screenId) || (settings.screenId != null && all.find(d => placeOf(d) === settings.screenAt)) || screen.getPrimaryDisplay(); };
 const area = () => display().workArea;
 
 // Ties the window to the desktop itself: it stays visible on Win+D and can be put back underneath other windows.
@@ -53,7 +57,7 @@ function settle() {                                 // the right depth for the m
 function sink() { if (!win || win.isDestroyed() || !shown || hidden || close || settings.front || !desktopHwnd) return; try { win.moveAbove(`window:${desktopHwnd}:0`); } catch { desktopHwnd = 0; anchor(); } }
 function setClose(on) { if (close === on) return; close = on; setIgnoring(!on); settle(); }
 function setIgnoring(v) { if (ignoring === v || !win || win.isDestroyed()) return; ignoring = v; win.setIgnoreMouseEvents(v); }
-function show() { hidden = false; win.showInactive(); if (!close) setIgnoring(true); settle(); send('awake', true); }
+function show() { hidden = false; win.showInactive(); if (!close) setIgnoring(true); settle(); send('awake', awake()); }
 function hide() { hidden = true; if (close) { setClose(false); send('command', 'leave'); } win.hide(); send('awake', false); }
 /** The page has gone or starts again: nothing is under the pointer and no close look is open. */
 function calm() { setClose(false); setIgnoring(true); }
@@ -85,6 +89,8 @@ function menu() {
     { label: 'Screen', submenu: screen.getAllDisplays().map((d, i) => ({ label: `${i + 1}: ${d.size.width} x ${d.size.height}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}`, type: 'radio', checked: display().id === d.id, click: () => { settings.screenAt = placeOf(d); set('screenId', d.id); win.setBounds(area()); } })) },
     ...(startup ? [{ label: 'Open when Windows starts', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: i => app.setLoginItemSettings({ openAtLogin: i.checked }) }] : []),
     { type: 'separator' },
+    ...copies.copyMenu(GARDEN, command => { if (hidden) show(); send('command', command); }),
+    { type: 'separator' },
     { label: 'Open the pictures folder', click: () => { fs.mkdirSync(PICTURES, { recursive: true }); shell.openPath(PICTURES); } },
     { label: `Open the ${garden} folder`, click: () => shell.openPath(GARDEN) },
     { type: 'separator' },
@@ -100,6 +106,23 @@ function questions() {
   faq = new BrowserWindow({ width: 640, height: 780, minWidth: 420, minHeight: 360, title: NAME, backgroundColor: '#1a1d1c', show: false, autoHideMenuBar: true, icon: path.join(SRC, 'icon.png'), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } });
   faq.setMenu(null); faq.webContents.setWindowOpenHandler(({ url }) => { if (CODE && url === CODE) shell.openExternal(CODE); return { action: 'deny' }; }); faq.webContents.on('will-navigate', e => e.preventDefault());
   faq.loadFile(path.join(SRC, 'questions.html'), { query: { ...(ONE ? { one: 1 } : {}), ...(CODE ? { code: CODE } : {}) } }); faq.once('ready-to-show', () => faq.show());
+}
+
+// A transparent page has nowhere to put an error when the graphics card gives up.
+async function graphicsProblem(software = false) {
+  if (graphicsPrompt || quitting || !win || win.isDestroyed()) return;
+  graphicsPrompt = true;
+  const retry = () => { graphicsPrompt = false; if (!quitting && !win.isDestroyed()) win.reload(); };
+  try {
+    calm();
+    const answer = await dialog.showMessageBox({
+      type: 'warning', title: NAME, buttons: ['Try again', 'Quit'], defaultId: 0, cancelId: 1,
+      message: ONE ? 'Wild couldn’t draw your plant.' : 'Wild couldn’t draw the garden.',
+      detail: software ? 'Windows isn’t using your graphics card. Check for a display update in Windows Update, then try again. Your saved files are still here.' : 'Your saved files are still here. If this keeps happening, look for a display update in Windows Update.'
+    });
+    if (answer.response === 0) return retry();
+  } catch { dialog.showErrorBox(NAME, 'Wild couldn’t draw the garden. Check for a display update in Windows Update.'); }
+  app.quit();
 }
 
 function create() {
@@ -122,7 +145,7 @@ function create() {
   win.webContents.on('render-process-gone', (_e, d) => {
     console.error('page stopped: ' + d.reason); calm(); if (quitting) return;
     if (crashes++ < 3) { setTimeout(() => win.reload(), 1200); setTimeout(() => crashes = Math.max(0, crashes - 1), 3600000); }
-    else { win.hide(); hidden = true; tray?.displayBalloon({ title: `${NAME} has stopped`, content: ONE ? `It keeps closing by itself. Your plant is saved. Quit ${NAME} and open it again.` : 'The garden keeps closing by itself. Your plants are saved. Quit Wild and open it again.' }); crashes = 0; }
+    else { crashes = 0; graphicsProblem(); }
   });
   win.webContents.on('did-start-loading', calm);
   // another program was chosen: the close look waits at the back, and comes to the front when it is clicked
@@ -131,11 +154,16 @@ function create() {
   win.on('close', e => { if (!quitting) { e.preventDefault(); hide(); } });
   // A slow poll of the pointer, so a plant swaying under a still cursor is noticed too.
   let lx = 0, ly = 0;
-  setInterval(() => { if (hidden || !win.isVisible()) return; const p = screen.getCursorScreenPoint(), b = win.getBounds(); if (p.x === lx && p.y === ly) return; lx = p.x; ly = p.y; send('pointer', { x: p.x - b.x, y: p.y - b.y }); }, 40);
+  setInterval(() => { if (hidden || win.isDestroyed() || !win.isVisible()) return; const p = screen.getCursorScreenPoint(), b = win.getBounds(); if (p.x === lx && p.y === ly) return; lx = p.x; ly = p.y; send('pointer', { x: p.x - b.x, y: p.y - b.y }); }, 40);
   screen.on('display-metrics-changed', () => win.setBounds(area()));
   screen.on('display-removed', () => win.setBounds(area())); screen.on('display-added', () => win.setBounds(area()));
-  powerMonitor.on('lock-screen', () => send('awake', false)); powerMonitor.on('unlock-screen', () => send('awake', !hidden));
-  powerMonitor.on('suspend', () => send('awake', false)); powerMonitor.on('resume', () => send('awake', !hidden));
+  // Windows may wake while still locked. Keep both painting and listening asleep until the desk is back.
+  powerMonitor.on('lock-screen', () => { locked = true; send('awake', false); });
+  powerMonitor.on('unlock-screen', () => { locked = false; send('awake', awake()); });
+  powerMonitor.on('suspend', () => { asleep = true; send('awake', false); });
+  powerMonitor.on('resume', () => { asleep = false; send('power', onBattery()); send('awake', awake()); });
+  powerMonitor.on('on-ac', () => send('power', false));
+  powerMonitor.on('on-battery', () => send('power', true));
   setInterval(() => send('away', powerMonitor.getSystemIdleTime()), 5000);
   // "Show desktop" and back lifts everything the desktop owns above the other windows, so keep dropping back down
   setInterval(sink, 1000);
@@ -144,22 +172,97 @@ function create() {
 }
 
 const mine = e => e.sender === win?.webContents; let newSeed = process.argv.includes('--new-seed');
+let incoming = null, arriving = null, picking = false, recovering = false;
+ipcMain.handle('keep-plant', async (e, p) => {
+  if (!mine(e) || picking || arriving || recovering) return null;
+  picking = true;
+  try { return await copies.keep(dialog, win, p); }
+  catch { return 'Wild couldn’t save a copy there. Your plant is still here.'; }
+  finally { picking = false; }
+});
+ipcMain.handle('find-plant', async e => {
+  if (!mine(e) || picking || arriving || recovering) return null;
+  picking = true; incoming = null;
+  try {
+    const p = await copies.find(dialog, win, GARDEN, ONE);
+    if (!p || quitting) return null;
+    incoming = p;
+    return { id: p.id, pot: p.pot, x: p.x, lift: p.lift };
+  } catch { return { message: 'That file doesn’t look like a Wild plant copy. Nothing has changed.' }; }
+  finally { picking = false; }
+});
+// A file is validated once. Only its place on a crowded desktop can come from the page.
+ipcMain.handle('bring-plant', (e, id, x) => {
+  if (!mine(e) || picking || arriving || recovering || quitting || !incoming) return false;
+  const p = incoming; incoming = null;
+  if (p.id !== id) return false;
+  if (!ONE && Number.isFinite(x) && x > 0 && x < 1) p.x = x;
+  if (ONE) p.met = true;
+  p.seen = Date.now();          // time in the copy is a pause, not months without water
+  try {
+    keepCopy(GARDEN, DATA);
+    arriving = installPlant(GARDEN, RETIRED, p, ONE);
+  } catch {
+    try { recoverIntake(GARDEN, RETIRED); } catch { recovering = true; }
+    return false;
+  }
+  // The old page saves on the way out. Ignore those last writes until the new page has read the files.
+  setImmediate(() => { if (!quitting && !win.isDestroyed()) win.reload(); });
+  return true;
+});
 ipcMain.handle('load', e => {
-  if (!mine(e)) return null; keepCopy(GARDEN, DATA); let plants = readGarden(GARDEN), again = false;
+  if (!mine(e)) return null;
+  incoming = null; recovering = true;
+  try { recoverIntake(GARDEN, RETIRED); } catch { throw Error('Wild couldn’t finish bringing a plant here. Please close it and try again.'); }
+  const brought = arriving; arriving = null; recovering = false;
+  keepCopy(GARDEN, DATA); let plants = readGarden(GARDEN), again = false;
   // the setup was asked to begin with a new seed: the plant that is here is put away, never thrown away
   if (ONE && newSeed) { newSeed = false; for (const p of plants) if (okId(p.tries[0]?.id)) try { move(p.tries[0].id, GARDEN, RETIRED); } catch (x) { console.error('away: ' + x.message); } plants = readGarden(GARDEN); again = !plants.length; }
-  return { one: ONE, settings, music: MUSIC, plants, fresh: !plants.length && (again || !jsonIn(RETIRED).length) };
+  return { one: ONE, settings, music: MUSIC, plants, brought, fresh: !plants.length && (again || !jsonIn(RETIRED).length) };
 });
-ipcMain.handle('save', (e, p) => { if (!mine(e) || !p || !okId(p.id)) return false; keepCopy(GARDEN, DATA); writeSafe(path.join(GARDEN, p.id + '.json'), JSON.stringify(p)); return true; });
-ipcMain.handle('retire', (e, id) => { if (!mine(e) || !okId(id)) return false; return move(id, GARDEN, RETIRED); });      // moved, never deleted
-function bringBack(id) { try { if (fs.existsSync(path.join(GARDEN, id + '.json'))) return show(); move(id, RETIRED, GARDEN); const full = path.join(GARDEN, id + '.json'); show(); send('command', { back: [readJson(full), readJson(full + '.bak')].filter(Boolean) }); } catch (e) { console.error('back: ' + e.message); } }
+ipcMain.handle('save', (e, p) => { if (!mine(e) || arriving || recovering || !p || !okId(p.id)) return false; keepCopy(GARDEN, DATA); writeSafe(path.join(GARDEN, p.id + '.json'), JSON.stringify(p)); return true; });
+ipcMain.handle('retire', (e, id) => { if (!mine(e) || arriving || recovering || !okId(id)) return false; return move(id, GARDEN, RETIRED); });      // moved, never deleted
+function bringBack(id) { if (arriving || recovering || picking) return; try { if (fs.existsSync(path.join(GARDEN, id + '.json'))) return show(); move(id, RETIRED, GARDEN); const full = path.join(GARDEN, id + '.json'); show(); send('command', { back: [readJson(full), readJson(full + '.bak')].filter(Boolean) }); } catch (e) { console.error('back: ' + e.message); } }
 ipcMain.handle('picture', async (e, name, bytes) => {
   if (!mine(e)) return null; fs.mkdirSync(PICTURES, { recursive: true }); const d = new Date(), two = n => String(n).padStart(2, '0');
   const f = path.join(PICTURES, (String(name).replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 80) || 'Plant') + ` ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}.png`);
   await fs.promises.writeFile(f, Buffer.from(bytes)); return f;
 });
+// Save only a finished, silent film. Never replace an earlier export.
+ipcMain.handle('film', async (e, name, bytes) => {
+  if (!mine(e) || !ArrayBuffer.isView(bytes) || bytes.byteLength < 32 || bytes.byteLength > 64 * 1024 * 1024) return null;
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (data.toString('ascii', 4, 8) !== 'ftyp') return null;
+  const title = (String(name).replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 70).replace(/^[. ]+|[. ]+$/g, '') || 'Plant');
+  const d = new Date(), two = n => String(n).padStart(2, '0');
+  const stamp = [d.getFullYear(), two(d.getMonth() + 1), two(d.getDate())].join('-') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join('.');
+  await fs.promises.mkdir(PICTURES, { recursive: true });
+  for (let i = 0; i < 100; i++) {
+    const file = path.join(PICTURES, 'Wild - ' + title + ' ' + stamp + (i ? ' (' + i + ')' : '') + '.mp4');
+    let handle;
+    try {
+      handle = await fs.promises.open(file, 'wx');
+      await handle.writeFile(data);
+      await handle.sync();
+      await handle.close();
+      return file;
+    } catch (err) {
+      if (!handle && err.code === 'EEXIST') continue;
+      if (handle) { await handle.close().catch(() => {}); await fs.promises.unlink(file).catch(() => {}); }
+      throw err;
+    }
+  }
+  return null;
+});
 ipcMain.on('show-picture', (e, f) => { if (mine(e) && path.dirname(path.resolve(String(f))) === path.resolve(PICTURES)) shell.showItemInFolder(path.resolve(String(f))); });
-ipcMain.on('reload', e => { if (mine(e)) win.reload(); });      // the graphics card let go of the window and is back
+ipcMain.on('battery', e => { e.returnValue = mine(e) && onBattery(); });
+ipcMain.on('graphics-problem', (e, software) => { if (mine(e)) graphicsProblem(software === true); });
+ipcMain.on('reload', e => {
+  if (!mine(e) || graphicsPrompt || quitting) return;
+  if (performance.now() - lastRestore < 60000) return graphicsProblem();
+  lastRestore = performance.now();
+  win.reload();
+});
 ipcMain.on('hit', (e, on) => { if (mine(e) && !close) setIgnoring(!on); });
 ipcMain.on('close-look', (e, on) => { if (mine(e)) setClose(!!on); });
 ipcMain.on('music', (e, v) => { if (mine(e)) setMusic(v); });

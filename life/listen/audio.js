@@ -25,15 +25,24 @@ export class AudioEngine {
     this.poll = () => { const n = Math.min(16384, Math.round((c.currentTime - at) * c.sampleRate)); if (n < 64) return; at += n / c.sampleRate; ear.sens = this.sens; a.forEach((x, i) => x.getFloatTimeDomainData(buf[i])); ear.push(buf[0].subarray(16384 - n), buf[1].subarray(16384 - n), n, e => { const m = new Float32Array(FKEYS.length + EKEYS.length + 2 * NB); e.pack(m); this.inbox.push(m); }); };
   }
 
+  _release() {
+    if (this.stream) { this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); this.stream = null; }
+    if (this.src) { try { this.src.disconnect(); } catch { } this.src = null; }
+  }
   async listen() {                       // system sound, through Windows loopback
-    await this._graph();
-    const go = async () => {
-      if (this.stream) this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
-      if (this.src) { try { this.src.disconnect(); } catch {} }
+    this._release();
+    try {
+      if (!this._watch) {                // headphones plugged in, output switched, and so on
+        navigator.mediaDevices.addEventListener('devicechange', () => this._again(900));
+        this._watch = true;
+      }
+      await this._graph();
+      if (this.resting) return;
       const s = this.stream = await navigator.mediaDevices.getDisplayMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 },
         video: { width: 16, height: 16, frameRate: 1 },
       });
+      if (this.resting) return this._release();     // Windows answered after sleep or Off
       s.getVideoTracks().forEach(t => t.stop());
       const a = s.getAudioTracks()[0];
       if (!a) throw new Error('Windows gave no audio track');
@@ -41,20 +50,15 @@ export class AudioEngine {
       this.src = this.ctx.createMediaStreamSource(new MediaStream([a]));
       this.src.connect(this.input);
       await this.ctx.resume();
-      this._say('listening');
-    };
-    this._go = go;
-    if (!this._watch) {                  // headphones plugged in, output switched, and so on
-      this._watch = true;
-      navigator.mediaDevices.addEventListener('devicechange', () => this._again(900));
+      if (!this.resting) this._say('listening');
+    } catch (e) {
+      this._release();
+      if (!this.resting) { this._say('no sound: ' + e.message); this._again(4000); }
     }
-    try { await go(); } catch (e) { this._say('no sound: ' + e.message); this._again(4000); }
   }
   _again(ms) {
     clearTimeout(this._timer);
-    this._timer = setTimeout(async () => {
-      try { await this._go(); } catch (e) { this._say('no sound: ' + e.message); this._again(4000); }
-    }, ms);
+    this._timer = setTimeout(() => this.listen(), ms);
   }
   _say(s) { this.status = s; this.onstatus(s); }
 

@@ -35,10 +35,13 @@ asks whether to keep your plants, and leaves the pictures you took.
 ![A close look](pictures/close.jpg)
 
 In the close look you can turn the plant, water it, brush its leaves, cut a branch, carry pollen from one flower to another, change its
-pot, take its picture, and replay its whole life from the first leaf.
+pot, take its picture, replay its whole life from the first leaf, and save that life as a short film.
 
 Nothing you do can kill a plant. A dry one slows down and changes colour, and picks up again when it is watered. They keep growing
 while your computer is off.
+
+*Keep a copy of my plant*, in the settings, saves a plant as one small file. *Bring my plant here* opens it again on another computer, in Wild or in
+Wild One.
 
 ## What makes each one different
 

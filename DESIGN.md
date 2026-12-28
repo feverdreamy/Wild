@@ -76,6 +76,22 @@ small to fall just shrinks away (`fade`). A plant at rest costs what it did befo
   that needs a dark backdrop to work. Premultiplied alpha.
 - Budget: one plant at day 400, 1440p close view, under 4 ms on a fast graphics card. Desk size, many times less.
 
+### Laptops and display recovery
+
+Windows chooses the adapter. On battery the desktop asks for a low-power context at startup.
+`stage/power.js` also listens for changes while Wild runs. Battery power, known smaller chips or
+four seconds of sustained trouble during motion cut the work on the desktop. After trouble, full painting is
+tried again ten minutes later, then after twice as long each time, since another program may have been busy. Moving plants aim for
+at most 30 frames per second. A still pot can reuse its picture on alternate ticks. At high display
+scales each desk picture uses up to 1.25 pixels per logical pixel. The clock, plant record, sound
+strength, final screen, close look and pictures keep their usual settings.
+
+`stage/graphics.js` watches for a missing or lost graphics context. Wild saves what it can, pauses
+drawing and allows five seconds for a recovery. One automatic reload is allowed per minute.
+When that fails, the desktop app can offer a fresh try even if its window is still invisible.
+SwiftShader took over half a second for a single desk picture, so the live app offers help before
+it starts a garden on that renderer. The name of the adapter is only used locally.
+
 ## What it must look like
 
 Two views matter. **Desk**: the whole plant and pot about 300 to 420 px tall, must read as a gorgeous little object with a clear silhouette.

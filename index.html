@@ -12,16 +12,23 @@
 <div id="where" hidden></div>
 <section id="close" hidden aria-label="Close look">
   <div id="side"><header><h1 contenteditable="plaintext-only" spellcheck="false" title="Click to rename"></h1><p></p></header><aside id="notes"></aside></div>
-  <article id="hello" hidden tabindex="-1"><h2></h2><div></div><button></button></article>
+  <article id="hello" hidden tabindex="-1"><h2></h2><div></div><button></button><button id="already" type="button" hidden>I already have a plant</button></article>
   <aside id="shelf" hidden aria-label="Pots"><header><h2></h2><p></p></header><div></div></aside>
   <footer>
     <div id="life"><button id="play" aria-label="Replay its life">Replay</button><input id="when" type="range" min="0" max="1000" value="1000" aria-label="Its life, from seed to now"><output></output></div>
     <nav>
       <button data-tool="mist" aria-pressed="true">Mist</button><button data-tool="touch" aria-pressed="false">Touch</button><button data-tool="snip" aria-pressed="false">Snip</button><button data-tool="pollen" aria-pressed="false">Pollen</button>
-      <span></span><button id="pots" aria-pressed="false">Pot</button><button id="photo">Picture</button><button id="back">Back</button>
+      <span></span><button id="pots" aria-pressed="false">Pot</button><button id="photo">Picture</button><button id="film" title="Save its life as a film" aria-label="Save its life as a film">Film</button><button id="back">Back</button>
     </nav>
   </footer>
 </section>
+<dialog id="printing" aria-labelledby="film-title">
+  <canvas width="432" height="432" aria-hidden="true"></canvas>
+  <div><h2 id="film-title">From seed to today</h2>
+  <p role="status">Getting ready…</p>
+  <progress value="0" max="360" aria-label="Pictures painted"></progress>
+  <button type="button" autofocus>Cancel</button></div>
+</dialog>
 <div id="ask" hidden role="dialog"><p></p><div></div></div>
 <div id="say" role="status"></div>
 <script type="module" src="app.js"></script>

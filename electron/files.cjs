@@ -6,8 +6,14 @@ function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
 /** Write beside, then swap, keeping the last good copy, so a crash or power cut can't lose a plant. */
 function writeSafe(file, text) {
   const tmp = file + '.new', fd = fs.openSync(tmp, 'w');
-  try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak');
+  try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  if (fs.existsSync(file)) {
+    // If this plant was recovered from its backup, never replace the good copy
+    // with the torn one. Windows may still refuse the final rename.
+    const backup = file + '.bak', current = readJson(file);
+    if (!fs.existsSync(backup) || current && (Number.isFinite(current.seed) || !Number.isFinite(readJson(backup)?.seed)))
+      fs.copyFileSync(file, backup);
+  }
   fs.renameSync(tmp, file);
 }
 const jsonIn = dir => { try { return fs.readdirSync(dir).filter(f => /\.json$/i.test(f)); } catch { return []; } };

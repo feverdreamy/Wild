@@ -1,0 +1,101 @@
+# The public copy is the repository root. Only the second job can write a release.
+name: Prepare Windows downloads
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.deleted == false && github.event.created == true
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Check the tag against the app
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+          $tag = $env:GITHUB_REF_NAME -creplace '^v', ''
+          if ($tag -match '^[0-9]+\.[0-9]+$') { $tag += '.0' }
+          if ($tag -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $version -cne $tag) {
+            throw "Tag $env:GITHUB_REF_NAME and package version $version must agree."
+          }
+      - name: Install the listed Electron version
+        run: npm install --include=dev --no-audit --no-fund
+      - name: Build both editions
+        run: npm run setup
+      - name: Check that both setups are complete
+        shell: pwsh
+        run: |
+          foreach ($name in 'Wild-Setup.exe', 'Wild-One-Setup.exe') {
+            $file = Get-Item -LiteralPath (Join-Path dist $name) -ErrorAction Stop
+            $stream = $file.OpenRead()
+            try {
+              $reader = [IO.BinaryReader]::new($stream)
+              if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Bad program in $name" }
+              $stream.Position = $file.Length - 56
+              $length = $reader.ReadInt64()
+              $hash = $reader.ReadBytes(32)
+              $end = [Text.Encoding]::ASCII.GetString($reader.ReadBytes(16))
+              if ($end -cne 'WILD-PACKED-HERE' -or $length -le 0 -or $length -ge ($file.Length - 56)) {
+                throw "Incomplete setup in $name"
+              }
+              $stream.Position = $file.Length - 56 - $length
+              $digest = [Security.Cryptography.SHA256]::HashData($reader.ReadBytes([int]$length))
+              if ([Convert]::ToHexString($hash) -cne [Convert]::ToHexString($digest)) { throw "Damaged setup in $name" }
+            } finally { $stream.Dispose() }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-setups
+          path: |
+            dist/Wild-Setup.exe
+            dist/Wild-One-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  draft:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-setups
+          path: dist
+      - name: Prepare a draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s dist/Wild-Setup.exe
+          test -s dist/Wild-One-Setup.exe
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo 'A release or draft already exists for this tag. Review it first.' >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/Wild-Setup.exe dist/Wild-One-Setup.exe \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Wild $GITHUB_REF_NAME" \
+            --notes "Wild One grows one plant for life. Wild gives you the whole garden. Both are free for Windows 10 and 11."

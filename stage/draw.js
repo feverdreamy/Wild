@@ -446,7 +446,10 @@ export class Draw {
       const most = blur > 0 ? Math.min(H * .035, blur * H * .034) : 0;
       U.uFoc.value.set(focus, blur > 0 ? blur * H * .030 * clamp(.55 / focus, .4, 3.2) : 0, most, mpp);
       const away = Math.hypot(o.eye[0] - m.mid[0], o.eye[1] - m.mid[1], o.eye[2] - m.mid[2]);
-      U.uSlim.value = Math.min((close ? .30 : .42) * mpp * (close ? Math.min(focus, away) : away), .0014);
+      // The sky maps live on into the close look. Keep the thinnest blades at their
+      // normal width even when the desktop picture uses fewer pixels.
+      const bladePixel = o.nativeHeight ? 2 / (o.proj[5] * o.nativeHeight) : mpp;
+      U.uSlim.value = Math.min((close ? .30 : .42) * bladePixel * (close ? Math.min(focus, away) : away), .0014);
       U.uWet.value = wet?.wet || this.dry;
       setPot(U, m.shape, { moisture: o.moisture, day: o.day, low: m.built.low, top: m.built.top, wide: m.built.wide,
             width: W, height: H, shadow: 1 - .5 * o.backdrop });

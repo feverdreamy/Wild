@@ -21,8 +21,9 @@ const LAY_VS = `precision highp float; in vec2 position; uniform vec4 uRect; out
 const LAY_FS = `precision highp float; precision highp sampler2D; uniform sampler2D uPic, uAura; uniform float uFade, uGlow; uniform vec2 uSoft; in vec2 vT; out vec4 o;${SPILL} void main() { o = texture(uPic, vT); if (uGlow > 0.) { vec3 l = texture(uAura, vT).rgb * uGlow; o = spill(o, l); if (l.r + l.g + l.b > .002) { float n = fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584)))) - .5; o += vec4(n, n, n, -n) / 255.; } } o *= uFade; if (uSoft.x > 0.) o *= smoothstep(0., uSoft.x, min(vT.x, 1. - vT.x)) * smoothstep(0., uSoft.y, 1. - vT.y); }      // n: a grain finer than the screen can show, or faint light would lie in rings. uSoft: whatever still reaches the edge of its picture ends softly`;
 
 export class Stage {
-  constructor(canvas) {
-    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  constructor(canvas, powerPreference = 'high-performance') {
+    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference });
+    this.light = false;
     r.outputColorSpace = THREE.LinearSRGBColorSpace; r.autoClear = false; r.setClearColor(0, 0); r.info.autoReset = false;
     this.canvas = canvas; this.views = []; this.draw = new Draw(r); this.time = 0; this.leaving = null; this.show = new Show();
     this.motion = motionUniforms(THREE); this.motion.uEar.value = this.ear = new THREE.DataTexture(new Float32Array(BANDS * ROWS * 4), BANDS, ROWS, THREE.RGBAFormat, THREE.FloatType);
@@ -31,7 +32,6 @@ export class Stage {
     const lay = this.lay = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: LAY_VS, fragmentShader: LAY_FS, uniforms: { uPic: { value: null }, uAura: { value: null }, uGlow: { value: 0 }, uRect: { value: new THREE.Vector4() }, uFade: { value: 1 }, uSoft: { value: new THREE.Vector2() } }, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2)); g.setIndex([0, 1, 2, 2, 1, 3]); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 9); this.quad = new THREE.Mesh(g, lay); this.quad.frustumCulled = false; this.scene = new THREE.Scene(); this.scene.add(this.quad); this.cam = new THREE.Camera();
     this.n = 0; this.waiting = new Map(); this.growers = []; this.home = new Map(); this.most = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) >> 1));
-    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); console.error('the graphics card let go of the window'); }); canvas.addEventListener('webglcontextrestored', () => window.host?.reload ? window.host.reload() : location.reload());
     this.resize();
   }
   /** Let the graphics card get everything ready beside us. Resolves when the desk can be drawn; the close look follows on its own. dyed: some plant has markings, see draw.js */
@@ -127,7 +127,10 @@ export class Stage {
 
   /** Paint one plant, if anything about it has changed. */
   paint(i, dt, light, closeness, music) {
-    const v = i.view, near = i.near || 0; if (!v.built || v.model.wait && !v.pic) return; const D = this.ratio;      // a plant whose pot is still in the kiln comes a moment later
+    const v = i.view, near = i.near || 0; if (!v.built || v.model.wait && !v.pic) return;      // a plant whose pot is still in the kiln comes a moment later
+    // On a dense screen only the little pictures can cost less. Keep the canvas, pointer,
+    // close look and photographs at the usual resolution, and every sample round a leaf.
+    const D = this.light && !near ? Math.min(1.25, this.ratio) : this.ratio;
     const moving = v.swing(dt), b = v.shape, foot = -v.pot.H, close = near > 0;
     const D0 = DIST * mix(1, clamp(.35 + .65 / Math.max(1, i.k / 900), .3, 1), near);       // step closer for the macro view, for a truer lens
     const top = Math.max(b.top, v.built.top) - foot, wide = Math.max(b.wide, v.built.wide, v.pot.rim * 2.6), cam = v.camera;
@@ -137,7 +140,7 @@ export class Stage {
     // is there anything new to see?
     const lit = light.keyCol[0] + light.keyDir[0] * 3 + light.exposure, key = [v.version, i.k.toFixed(3), i.x.toFixed(2), i.y.toFixed(2), i.yaw.toFixed(4), cam.px.toFixed(1), cam.py.toFixed(1), i.pitch.toFixed(4), damp.toFixed(2), lit.toFixed(3), rect.w, rect.h].join(), wet = v.water.n + v.water.nFine > 0;
     // still air moves a leaf less than a pixel in a twelfth of a second
-    v.idle = (v.idle || 0) + dt; const rest = !moving && music < .004 && !wet && !close && !v.roam, going = v.flow.pace * i.k * D, gap = clamp(.6 / going, Math.max(1 / 62, this.going / 260, this.going * this.beat / 3), 1 / 13); if (going > 8 && !close) { this.goes = (this.goes || 0) + 1; this.changed?.(); }      // while it grows: so often that nothing moves by more than about half a dot at once, and less often when many do: about three a frame
+    v.idle = (v.idle || 0) + dt; const rest = !moving && music < .004 && !wet && !close && !v.roam, going = v.flow.pace * i.k * D, gap = clamp(.6 / going, Math.max(1 / 62, this.going / 260, this.going * this.beat / 3), this.light ? 1 / 6 : 1 / 13); if (going > 8 && !close) { this.goes = (this.goes || 0) + 1; this.changed?.(); }      // while it grows: so often that nothing moves by more than about half a dot at once, and less often when many do: about three a frame
     if (rest && (going > 8 && v.pic ? v.idle < gap - .002 || this.room < 1 : key === v.key && v.idle < gap - .002)) return; if (going > 8) this.room--; const told = v.grow(v.idle); v.key = key; v.idle = 0; this.painted++;
     const m = v.model; if (v.sent !== v.version) { this.draw.update(m, v.built, !!v.sent); v.sent = v.version; v.moved = true; } else if (told) this.draw.move(m, v.built);
     const M = this.motion, to = [cam.eye[0], cam.eye[2]], far = Math.hypot(...to) || 1; M.uFace.value.set(to[0] / far, 0, to[1] / far, this.show.flow);
@@ -147,7 +150,8 @@ export class Stage {
     const front = Math.min(b.wide * .25, .3), reach = v.reach ||= { o: front }, want = i.focus ? D0 - cam.project(...i.focus)[2] : front; reach.o = mix(reach.o, want, close ? ease(dt, .22) : 1);      // in front of its middle, so that a zoom does not leave it behind
     const zoom = i.k / Math.max(1, this.H * .5);
     v.eyeGL = { vp: this.vp(cam), eye: new THREE.Vector3(...cam.eye), fwd: new THREE.Vector3(...cam.fwd), right: new THREE.Vector3(...cam.right), up: new THREE.Vector3(...cam.up), pixel: 1 / (cam.f * D), light, near: Math.max(.05, D0 - b.wide / 2) };
-    const pic = this.draw.render(m, { day: v.built.day, width: Math.round(rect.w * D), height: Math.round(rect.h * D), view: cam.view, proj: cam.proj, eye: cam.eye, light, close: near, focus: D0 - reach.o, blur: close ? clamp(zoom * .55) * near : 0, backdrop: smooth(near), motion: M, moisture: damp, wet: wet ? { beads, eye: v.eyeGL } : null });
+    const nativeHeight = D === this.ratio ? undefined : Math.round(rect.h * this.ratio);
+    const pic = this.draw.render(m, { day: v.built.day, width: Math.round(rect.w * D), height: Math.round(rect.h * D), nativeHeight, view: cam.view, proj: cam.proj, eye: cam.eye, light, close: near, focus: D0 - reach.o, blur: close ? clamp(zoom * .55) * near : 0, backdrop: smooth(near), motion: M, moisture: damp, wet: wet ? { beads, eye: v.eyeGL } : null });
     v.pic = pic?.texture;
   }
   vp(c) { return new THREE.Matrix4().fromArray(c.proj).multiply(new THREE.Matrix4().fromArray(c.view)); }
